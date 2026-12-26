@@ -726,9 +726,10 @@ button:disabled { cursor: default; opacity: 0.55; }
 }
 .file-name { font-size: 14px; font-weight: 600; word-break: break-all; line-height: 1.4; }
 
-.opt-row { display: flex; gap: 16px; margin-bottom: 14px; }
+.opt-row { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 14px; }
 .opt-row label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
-.opt-row select {
+.opt-row select,
+.opt-row input[type="number"] {
   font-family: inherit;
   font-size: 13px;
   padding: 6px 10px;
@@ -737,6 +738,13 @@ button:disabled { cursor: default; opacity: 0.55; }
   background: #fff;
   color: var(--ink);
   outline: none;
+}
+.opt-row input[type="number"] { width: 76px; }
+.opt-hint {
+  margin: -4px 0 14px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.65;
 }
 
 .estimate {

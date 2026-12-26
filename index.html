@@ -100,14 +100,23 @@
             <option value="5">5 个</option>
           </select>
         </label>
-        <label>每段题量
+        <label>每段最多
           <select id="opt-quiz">
             <option value="1">1 题</option>
             <option value="2" selected>2 题</option>
             <option value="3">3 题</option>
+            <option value="4">4 题</option>
+            <option value="5">5 题</option>
+            <option value="6">6 题</option>
+            <option value="8">8 题</option>
+            <option value="10">10 题</option>
           </select>
         </label>
+        <label>总题量
+          <input id="opt-total-quiz" type="number" min="0" max="100" step="1" value="0" inputmode="numeric" aria-label="本文件总题量，0 表示按每段题量" />
+        </label>
       </div>
+      <p class="opt-hint">「总题量」填 0 时按「每段最多」出题；填正整数时，会在大纲生成后平均分配到各段，并受「每段最多」限制。</p>
       <div id="gen-estimate" class="estimate"></div>
       <div class="modal-actions">
         <button id="gen-cancel" class="ghost" type="button">取消</button>

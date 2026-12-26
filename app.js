@@ -530,25 +530,56 @@
     var pts = (group.points || []).map(function (p, i) {
       return (i + 1) + '. ' + p.title + (p.brief ? ' —— ' + p.brief : '');
     }).join('\n');
+    var wantsQuiz = nQuiz > 0;
+    var quizLine = wantsQuiz
+      ? '请写一段讲解，并正好出 ' + nQuiz + ' 道随堂练习。'
+      : '请写一段讲解；本段不需要随堂练习，quiz 返回空数组。';
+    var schema = wantsQuiz
+      ? '  "quiz": [\n' +
+        '    {"type":"choice","q":"题干","options":["选项A","选项B","选项C","选项D"],"answer":0,"explain":"为什么选它，其他选项错在哪"},\n' +
+        '    {"type":"fill","q":"题干，空位用 ____ 表示","answer":"标准答案（不超过12字）","accept":["其他可接受的写法"],"explain":"解析"}\n' +
+        '  ]\n'
+      : '  "quiz": []\n';
+    var rules = wantsQuiz
+      ? '- 题目数量必须正好是 ' + nQuiz + ' 道，不能少也不能多。\n' +
+        '- 选择题固定 4 个选项、只有一个正确；干扰项要有迷惑性但必须明确错误。\n' +
+        '- 填空题答案要短、唯一、可判定；accept 放同义写法或英文写法。\n' +
+        '- answer 是正确选项的下标（从 0 开始）。\n' +
+        '- 至少一题考理解和应用，不要全是背诵。\n' +
+        '- explain 要讲清道理，不要写"见上文"。'
+      : '- quiz 必须是空数组 []，不要出题。\n' +
+        '- explain 要讲清道理，不要写"见上文"。';
+    var evidenceRule = wantsQuiz
+      ? '- 题目必须能从上面的讲解或知识点里找到明确依据，不要考没讲过的东西。\n'
+      : '';
     return '你在给一位自学的学生上课。这节课要讲下面这些知识点。\n\n' +
       '【小节标题】' + (group.title || '本段') + '\n' +
       '【知识点】\n' + pts + '\n\n' +
-      '请写一段讲解，并出 ' + nQuiz + ' 道随堂练习。\n\n' +
+      quizLine + '\n\n' +
       '只输出 JSON：\n' +
       '{\n' +
       '  "teach": "讲解正文，400-700字。口语化，像老师面对面说话。先讲清概念，再举一个具体例子，最后点出容易出错的地方。可以用短段落，不要 Markdown 标题和加粗符号。",\n' +
-      '  "quiz": [\n' +
-      '    {"type":"choice","q":"题干","options":["选项A","选项B","选项C","选项D"],"answer":0,"explain":"为什么选它，其他选项错在哪"},\n' +
-      '    {"type":"fill","q":"题干，空位用 ____ 表示","answer":"标准答案（不超过12字）","accept":["其他可接受的写法"],"explain":"解析"}\n' +
-      '  ]\n' +
+      schema +
       '}\n\n' +
       '规则：\n' +
-      '- 题目必须能从上面的讲解或知识点里找到明确依据，不要考没讲过的东西。\n' +
-      '- 选择题固定 4 个选项、只有一个正确；干扰项要有迷惑性但必须明确错误。\n' +
-      '- 填空题答案要短、唯一、可判定；accept 放同义写法或英文写法。\n' +
-      '- answer 是正确选项的下标（从 0 开始）。\n' +
-      '- 至少一题考理解和应用，不要全是背诵。\n' +
-      '- explain 要讲清道理，不要写"见上文"。';
+      evidenceRule +
+      rules;
+  }
+
+  function distributeQuizCounts(groupCount, perSegmentMax, totalQuiz) {
+    var max = Math.max(1, Math.min(10, parseInt(perSegmentMax, 10) || 2));
+    var total = Math.max(0, parseInt(totalQuiz, 10) || 0);
+    var counts = [];
+    if (!groupCount) return counts;
+    if (!total) {
+      for (var i = 0; i < groupCount; i++) counts.push(max);
+      return counts;
+    }
+    var desired = Math.min(total, groupCount * max);
+    var base = Math.floor(desired / groupCount);
+    var rem = desired % groupCount;
+    for (var k = 0; k < groupCount; k++) counts.push(base + (k < rem ? 1 : 0));
+    return counts;
   }
 
   /* ================= 生成流程 ================= */
@@ -614,17 +645,21 @@
     }).filter(Boolean);
   }
 
-  function makeSegment(obj, group, i) {
+  function makeSegment(obj, group, i, quizLimit) {
     var teach = String((obj && obj.teach) || '').trim();
     if (!teach) {
       teach = '这一段包含：' + (group.points || []).map(function (p) { return p.title; }).join('、') + '。';
+    }
+    var quiz = normalizeQuiz(obj && obj.quiz, i);
+    if (typeof quizLimit === 'number') {
+      quiz = quiz.slice(0, Math.max(0, quizLimit));
     }
     return {
       id: 'sg' + i,
       title: String((obj && obj.title) || group.title || ('第 ' + (i + 1) + ' 段')),
       points: (group.points || []).map(function (p) { return p.title; }),
       teach: teach,
-      quiz: normalizeQuiz(obj && obj.quiz, i),
+      quiz: quiz,
       answers: {}
     };
   }
@@ -706,19 +741,38 @@
     }
     cb.log('整理出 ' + groups.length + ' 个小节');
 
+    var quizCounts = distributeQuizCounts(groups.length, opts.perQuiz, opts.totalQuiz);
+    var plannedQuiz = quizCounts.reduce(function (sum, n) { return sum + n; }, 0);
+    if (opts.totalQuiz > 0) {
+      if (plannedQuiz < opts.totalQuiz) {
+        cb.log('总题量 ' + opts.totalQuiz + ' 超过当前上限（' + groups.length + ' 段 × 每段最多 ' +
+          opts.perQuiz + ' 题），本关最多出 ' + plannedQuiz + ' 题。');
+      } else {
+        cb.log('计划总题量 ' + plannedQuiz + ' 题，分配到 ' + groups.length + ' 段');
+      }
+      if (opts.totalQuiz < groups.length) {
+        cb.log('总题量少于小节数，部分小节将没有随堂练习。');
+      }
+    } else {
+      cb.log('计划每段 ' + opts.perQuiz + ' 题，共 ' + plannedQuiz + ' 题');
+    }
+
     // ---- 阶段 3：逐节写讲解 + 出题 ----
     var segments = [];
     for (var s = 0; s < groups.length; s++) {
       if (signal && signal.aborted) throw new Error('已停止');
+      var nQuiz = quizCounts[s] || 0;
+      var segMaxTokens = Math.min(4096, Math.max(2600, 2000 + nQuiz * 280));
       cb.step('编写第 ' + (s + 1) + ' / ' + groups.length + ' 段讲解', 0.52 + 0.45 * (s / groups.length));
       try {
         var r3 = await callModel([
           { role: 'system', content: SYS },
-          { role: 'user', content: segmentPrompt(groups[s], opts.perQuiz) }
-        ], { json: true, maxTokens: 2600, signal: signal });
+          { role: 'user', content: segmentPrompt(groups[s], nQuiz) }
+        ], { json: true, maxTokens: segMaxTokens, signal: signal });
         var o3 = parseJSON(r3);
-        segments.push(makeSegment(o3, groups[s], s));
-        cb.log('第 ' + (s + 1) + ' 段完成：' + ((o3.quiz || []).length) + ' 题');
+        var newSeg = makeSegment(o3, groups[s], s, nQuiz);
+        segments.push(newSeg);
+        cb.log('第 ' + (s + 1) + ' 段完成：' + newSeg.quiz.length + ' 题');
       } catch (e) {
         if (e && e.name === 'AbortError') throw new Error('已停止');
         cb.log('第 ' + (s + 1) + ' 段失败：' + e.message, true);
@@ -1230,12 +1284,23 @@
     $('#gen-log').innerHTML = '';
     $('#gen-modal').hidden = false;
 
-    var est = $('#gen-estimate');
-    var mb = file.size / 1024 / 1024;
-    var guess = Math.max(1, Math.round(mb * 2.2));
-    est.textContent = '文件约 ' + fmtSize(file.size) + '，预计 ' + guess + '-' + (guess * 2) +
-      ' 分钟。生成期间请不要关闭页面。';
+    updateGenEstimate();
+  }
 
+  function updateGenEstimate() {
+    if (!pendingFile) return;
+    var est = $('#gen-estimate');
+    var mb = pendingFile.size / 1024 / 1024;
+    var guess = Math.max(1, Math.round(mb * 2.2));
+    var perQuiz = Math.max(1, Math.min(10, parseInt($('#opt-quiz').value, 10) || 2));
+    var totalQuiz = parseInt($('#opt-total-quiz').value, 10);
+    if (!isFinite(totalQuiz) || totalQuiz < 0) totalQuiz = 0;
+    totalQuiz = Math.min(100, Math.floor(totalQuiz));
+    var plan = totalQuiz > 0
+      ? '目标总题量 ' + totalQuiz + ' 题，生成大纲后自动分配到各段（每段最多 ' + perQuiz + ' 题）。'
+      : '按每段最多 ' + perQuiz + ' 题生成。';
+    est.textContent = '文件约 ' + fmtSize(pendingFile.size) + '，预计 ' + guess + '-' + (guess * 2) +
+      ' 分钟。' + plan + '生成期间请不要关闭页面。';
     if (!settings.key && !settings.mock) {
       est.textContent += '　⚠️ 还没填 API Key，先去「设置」填上，或打开演示模式。';
     }
@@ -1249,9 +1314,15 @@
       toast('先填 API Key，或者打开演示模式');
       return;
     }
+    var perGroup = parseInt($('#opt-points').value, 10) || 4;
+    var perQuiz = Math.max(1, Math.min(10, parseInt($('#opt-quiz').value, 10) || 2));
+    var totalQuiz = parseInt($('#opt-total-quiz').value, 10);
+    if (!isFinite(totalQuiz) || totalQuiz < 0) totalQuiz = 0;
+    totalQuiz = Math.min(100, Math.floor(totalQuiz));
     var opts = {
-      perGroup: parseInt($('#opt-points').value, 10) || 4,
-      perQuiz: parseInt($('#opt-quiz').value, 10) || 2
+      perGroup: perGroup,
+      perQuiz: perQuiz,
+      totalQuiz: totalQuiz
     };
 
     $('#gen-setup').hidden = true;
@@ -1284,7 +1355,10 @@
       await sleep(260);
       $('#gen-modal').hidden = true;
       openLevel(lv.id);
-      toast('关卡生成完毕，共 ' + lv.segments.length + ' 段');
+      var totalQuizNow = lv.segments.reduce(function (sum, seg) {
+        return sum + (seg.quiz ? seg.quiz.length : 0);
+      }, 0);
+      toast('关卡生成完毕，共 ' + lv.segments.length + ' 段 · ' + totalQuizNow + ' 题');
     } catch (e) {
       cb.step('出错了', 0);
       cb.log('✗ ' + e.message);
@@ -1424,6 +1498,11 @@
       pendingFile = null;
     });
     $('#gen-start').addEventListener('click', startGeneration);
+    ['opt-points', 'opt-quiz', 'opt-total-quiz'].forEach(function (id) {
+      var field = $('#' + id);
+      field.addEventListener('input', updateGenEstimate);
+      field.addEventListener('change', updateGenEstimate);
+    });
     $('#gen-stop').addEventListener('click', function () {
       if (abortCtrl) abortCtrl.abort();
       $('#gen-run').hidden = true;
@@ -1500,6 +1579,7 @@
       parseJSON: parseJSON,
       isFillCorrect: isFillCorrect,
       normalizeQuiz: normalizeQuiz,
+      distributeQuizCounts: distributeQuizCounts,
       persistLevel: persistLevel,
       renderShelf: renderShelf,
       showView: showView,
